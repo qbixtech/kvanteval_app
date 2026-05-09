@@ -1,4 +1,4 @@
-name: flutter_kvant_app
+name: kvanteval
 description: "Кроссплатформенное Flutter-приложение для оценивания проектов Кванториума."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
