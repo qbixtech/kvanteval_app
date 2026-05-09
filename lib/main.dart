@@ -237,6 +237,44 @@ class _EvalHomePageState extends State<EvalHomePage> {
     _scheduleSave();
   }
 
+  Future<void> _clearAllData() async {
+    if (_projects.isEmpty && _expertName.isEmpty) {
+      _showMessage('Нет данных для очистки');
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Очистить все данные?'),
+        content: const Text(
+          'Будут удалены все проекты, оценки, комментарии и имя эксперта на этом устройстве.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: () => Navigator.of(context).pop(true),
+            icon: const Icon(Icons.delete_sweep_outlined),
+            label: const Text('Очистить'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _projects = [];
+      _expertName = '';
+      _expertController.clear();
+    });
+    await _saveNow();
+    if (!mounted) return;
+    _showMessage('Данные очищены');
+  }
+
   Future<void> _exportCsv() => _saveExport(
     filename: 'kvantorium_eval_v3.csv',
     mimeType: 'text/csv;charset=utf-8',
@@ -523,6 +561,7 @@ class _EvalHomePageState extends State<EvalHomePage> {
                           onJson: _exportJson,
                           onImportJson: _importJson,
                           onReport: _exportReport,
+                          onClear: _clearAllData,
                         ),
                         Expanded(
                           child: Row(
@@ -622,6 +661,7 @@ class _HeaderBar extends StatelessWidget {
     required this.onJson,
     required this.onImportJson,
     required this.onReport,
+    required this.onClear,
   });
 
   final TextEditingController expertController;
@@ -631,6 +671,7 @@ class _HeaderBar extends StatelessWidget {
   final VoidCallback onJson;
   final VoidCallback onImportJson;
   final VoidCallback onReport;
+  final VoidCallback onClear;
 
   @override
   Widget build(BuildContext context) {
@@ -719,6 +760,15 @@ class _HeaderBar extends StatelessWidget {
                   tooltip: 'PDF-отчёт',
                   onPressed: onReport,
                   icon: const Icon(Icons.description_outlined),
+                ),
+                IconButton.filledTonal(
+                  tooltip: 'Очистить всё',
+                  style: IconButton.styleFrom(
+                    backgroundColor: colors.errorContainer,
+                    foregroundColor: colors.onErrorContainer,
+                  ),
+                  onPressed: onClear,
+                  icon: const Icon(Icons.delete_sweep_outlined),
                 ),
                 IconButton.filledTonal(
                   tooltip: themeMode == ThemeMode.dark
@@ -839,21 +889,22 @@ class ProjectsView extends StatelessWidget {
                   ],
                 );
               }
-              return GridView.builder(
-                itemCount: projects.length,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  crossAxisSpacing: 14,
-                  mainAxisSpacing: 14,
-                  childAspectRatio: columns == 2 ? 0.72 : 0.78,
-                ),
-                itemBuilder: (context, index) => ProjectCard(
-                  project: projects[index],
-                  onEdit: () => onEdit(projects[index]),
-                  onDelete: () => onDelete(projects[index]),
-                ),
+              const gap = 14.0;
+              final cardWidth = (width - gap * (columns - 1)) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final project in projects)
+                    SizedBox(
+                      width: cardWidth,
+                      child: ProjectCard(
+                        project: project,
+                        onEdit: () => onEdit(project),
+                        onDelete: () => onDelete(project),
+                      ),
+                    ),
+                ],
               );
             },
           ),
@@ -934,13 +985,11 @@ class ProjectCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          _TypeBadge(project: project),
-                          _GradeBadge(grade: project.grade),
-                        ],
+                      _TypeBadge(project: project),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: _GradeBadge(grade: project.grade),
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -1102,14 +1151,20 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
     final total = calculateTotalScore(_scores);
     final grade = gradeFor(total);
     final colors = Theme.of(context).colorScheme;
+    final compactDialog = MediaQuery.sizeOf(context).width < 520;
     return Dialog(
-      insetPadding: const EdgeInsets.all(16),
+      insetPadding: EdgeInsets.all(compactDialog ? 10 : 16),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760, maxHeight: 860),
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+              padding: EdgeInsets.fromLTRB(
+                compactDialog ? 14 : 20,
+                compactDialog ? 14 : 18,
+                compactDialog ? 8 : 12,
+                compactDialog ? 8 : 12,
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -1135,7 +1190,7 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
               child: Form(
                 key: _formKey,
                 child: ListView(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(compactDialog ? 12 : 20),
                   children: [
                     TextFormField(
                       controller: _titleController,
@@ -1244,7 +1299,7 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
             ),
             Divider(color: colors.outlineVariant, height: 1),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(compactDialog ? 10 : 16),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
@@ -1337,16 +1392,18 @@ class CompetencyScoreTile extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            Row(
               children: [
-                for (var score = 0; score <= maxRawScore; score++)
-                  ChoiceChip(
-                    label: Text(score == 0 ? '—' : '$score'),
-                    selected: value == score,
-                    onSelected: (_) => onChanged(score),
+                for (var score = 0; score <= maxRawScore; score++) ...[
+                  if (score > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: _ScoreButton(
+                      label: score == 0 ? '—' : '$score',
+                      selected: value == score,
+                      onTap: () => onChanged(score),
+                    ),
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 8),
@@ -1359,6 +1416,50 @@ class CompetencyScoreTile extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScoreButton extends StatelessWidget {
+  const _ScoreButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final foreground = selected ? colors.onPrimaryContainer : colors.onSurface;
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        height: 44,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected
+              ? colors.primaryContainer
+              : colors.surfaceContainerHighest.withValues(alpha: 0.28),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? colors.primary : colors.outlineVariant,
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: foreground,
+            fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+          ),
         ),
       ),
     );
@@ -1983,5 +2084,5 @@ String _csvCell(String value) {
       .replaceAll('\n', ' ')
       .replaceAll('\r', ' ')
       .trim();
-  return '="${normalized.replaceAll('"', '""')}"';
+  return '"${normalized.replaceAll('"', '""')}"';
 }
