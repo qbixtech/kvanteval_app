@@ -18,6 +18,10 @@ class StorageService {
   }
 
   Future<void> save(Map<String, dynamic> data) async {
-    html.window.localStorage[_key] = jsonEncode(data);
+    try {
+      html.window.localStorage[_key] = jsonEncode(data);
+    } catch (_) {
+      // Переполнение квоты или приватный режим — не роняем приложение.
+    }
   }
 }

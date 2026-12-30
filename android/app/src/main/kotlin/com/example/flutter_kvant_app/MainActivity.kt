@@ -19,65 +19,93 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
 import kotlin.math.max
 
 class MainActivity : FlutterActivity() {
     private var pendingJsonPickResult: MethodChannel.Result? = null
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            EXPORT_CHANNEL,
+            STORAGE_CHANNEL,
         ).setMethodCallHandler { call, result ->
-            try {
-                when (call.method) {
-                    "saveText" -> {
-                        val filename = call.argument<String>("filename")
-                        val mimeType = call.argument<String>("mimeType")
-                        val content = call.argument<String>("content")
-
-                        if (filename.isNullOrBlank() || mimeType.isNullOrBlank() || content == null) {
-                            result.error(
-                                "BAD_ARGS",
-                                "filename, mimeType and content are required",
-                                null,
-                            )
-                            return@setMethodCallHandler
-                        }
-
-                        val bytes = content.toByteArray(StandardCharsets.UTF_8)
-                        result.success(
-                            saveBytesToDownloads(
-                                filename,
-                                mimeType.substringBefore(";"),
-                                bytes,
-                            ),
-                        )
-                    }
-
-                    "savePdfReport" -> {
-                        val filename = call.argument<String>("filename")
-                        val report = call.argument<Map<String, Any?>>("report")
-
-                        if (filename.isNullOrBlank() || report == null) {
-                            result.error("BAD_ARGS", "filename and report are required", null)
-                            return@setMethodCallHandler
-                        }
-
-                        val bytes = createReportPdf(report)
-                        result.success(saveBytesToDownloads(filename, "application/pdf", bytes))
-                    }
-
-                    "pickJsonText" -> openJsonPicker(result)
-
-                    else -> result.notImplemented()
-                }
-            } catch (error: Exception) {
-                result.error("EXPORT_FAILED", error.message, null)
+            when (call.method) {
+                "filesDir" -> result.success(applicationContext.filesDir.absolutePath)
+                else -> result.notImplemented()
             }
         }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            EXPORT_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "saveText" -> {
+                    val filename = call.argument<String>("filename")
+                    val mimeType = call.argument<String>("mimeType")
+                    val content = call.argument<String>("content")
+
+                    if (filename.isNullOrBlank() || mimeType.isNullOrBlank() || content == null) {
+                        result.error(
+                            "BAD_ARGS",
+                            "filename, mimeType and content are required",
+                            null,
+                        )
+                        return@setMethodCallHandler
+                    }
+
+                    runInBackground(result) {
+                        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+                        saveBytesToDownloads(
+                            filename,
+                            mimeType.substringBefore(";"),
+                            bytes,
+                        )
+                    }
+                }
+
+                "savePdfReport" -> {
+                    val filename = call.argument<String>("filename")
+                    val report = call.argument<Map<String, Any?>>("report")
+
+                    if (filename.isNullOrBlank() || report == null) {
+                        result.error("BAD_ARGS", "filename and report are required", null)
+                        return@setMethodCallHandler
+                    }
+
+                    runInBackground(result) {
+                        val bytes = createReportPdf(report)
+                        saveBytesToDownloads(filename, "application/pdf", bytes)
+                    }
+                }
+
+                "pickJsonText" -> openJsonPicker(result)
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    // Тяжёлая работа (PDF, запись файла) выполняется в фоне;
+    // ответ MethodChannel всегда возвращается в главном потоке.
+    private fun runInBackground(result: MethodChannel.Result, block: () -> String) {
+        ioExecutor.execute {
+            try {
+                val value = block()
+                runOnUiThread { result.success(value) }
+            } catch (error: Exception) {
+                runOnUiThread { result.error("EXPORT_FAILED", error.message, null) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        ioExecutor.shutdown()
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -393,11 +421,14 @@ class MainActivity : FlutterActivity() {
             canvas.drawText("Нет проектов для отчёта", margin, y + 22f, bodyPaint)
         }
 
-        finishPage()
-        val output = ByteArrayOutputStream()
-        document.writeTo(output)
-        document.close()
-        return output.toByteArray()
+        return try {
+            finishPage()
+            val output = ByteArrayOutputStream()
+            document.writeTo(output)
+            output.toByteArray()
+        } finally {
+            document.close()
+        }
     }
 
     private fun drawWrappedLines(
@@ -421,7 +452,7 @@ class MainActivity : FlutterActivity() {
         maxWidth: Float,
         maxLines: Int,
     ): List<String> {
-        val clean = value.replace(Regex("\\s+"), " ").trim()
+        val clean = value.replace(WHITESPACE_REGEX, " ").trim()
         if (clean.isBlank()) return emptyList()
 
         val words = clean.split(" ")
@@ -496,6 +527,8 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val EXPORT_CHANNEL = "kvantorium_eval/export"
+        const val STORAGE_CHANNEL = "kvantorium_eval/storage"
         const val PICK_JSON_REQUEST_CODE = 7314
+        val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

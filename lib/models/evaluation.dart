@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'kvantum.dart';
+
 enum ProjectType {
   individual,
   team;
@@ -29,8 +31,13 @@ class Competency {
 
   final String id;
   final String name;
+
+  /// Базовый (универсальный) вес компетенции.
+  /// Для конкретного квантума вес берётся из [Kvantum.weights].
   final double weight;
   final List<String> descriptions;
+
+  double weightFor(Kvantum kvantum) => kvantum.weights[id] ?? weight;
 }
 
 class Grade {
@@ -143,6 +150,8 @@ const List<Grade> grades = [
   Grade(min: 20, max: 26, label: 'Экспертный', tone: GradeTone.expert),
 ];
 
+/// Максимальный балл: вес любого профиля-квантума в сумме даёт 6.5,
+/// поэтому максимум всегда 26.0.
 double get maxWeightedScore => competencies.fold<double>(
   0,
   (sum, competency) => sum + maxRawScore * competency.weight,
@@ -157,10 +166,15 @@ List<String> descriptionsFor(Competency competency, ProjectType type) {
   return competency.descriptions;
 }
 
-double calculateTotalScore(Map<String, int> scores) {
+/// «KvantoScore» — взвешенная сумма 6 компетенций по профилю квантума.
+double calculateTotalScore(
+  Map<String, int> scores, {
+  Kvantum kvantum = Kvantum.universal,
+}) {
   return competencies.fold<double>(
     0,
-    (sum, competency) => sum + (scores[competency.id] ?? 0) * competency.weight,
+    (sum, competency) =>
+        sum + (scores[competency.id] ?? 0) * competency.weightFor(kvantum),
   );
 }
 
@@ -175,6 +189,14 @@ Map<String, int> emptyScores() {
   return {for (final competency in competencies) competency.id: 0};
 }
 
+/// Возвращает вес компетенции в профиле квантума (для отображения и экспорта).
+double weightForKvantum(String competencyId, Kvantum kvantum) {
+  for (final competency in competencies) {
+    if (competency.id == competencyId) return competency.weightFor(kvantum);
+  }
+  return 0;
+}
+
 class ProjectEvaluation {
   ProjectEvaluation({
     required this.id,
@@ -187,6 +209,7 @@ class ProjectEvaluation {
     required this.comment,
     required this.createdAt,
     required this.updatedAt,
+    this.kvantum = Kvantum.universal,
   });
 
   final String id;
@@ -199,9 +222,11 @@ class ProjectEvaluation {
   final String comment;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final Kvantum kvantum;
 
-  double get totalScore => calculateTotalScore(scores);
-  Grade get grade => gradeFor(totalScore);
+  /// Кэшируем итог и уровень на время жизни неизменяемого объекта.
+  late final double totalScore = calculateTotalScore(scores, kvantum: kvantum);
+  late final Grade grade = gradeFor(totalScore);
   bool get isEvaluated => totalScore > 0;
 
   ProjectEvaluation copyWith({
@@ -215,6 +240,7 @@ class ProjectEvaluation {
     String? comment,
     DateTime? createdAt,
     DateTime? updatedAt,
+    Kvantum? kvantum,
   }) {
     return ProjectEvaluation(
       id: id ?? this.id,
@@ -227,6 +253,7 @@ class ProjectEvaluation {
       comment: comment ?? this.comment,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      kvantum: kvantum ?? this.kvantum,
     );
   }
 
@@ -238,6 +265,7 @@ class ProjectEvaluation {
       'authors': authors,
       'type': type.name,
       'teamCount': teamCount,
+      'kvantum': kvantum.id,
       'scores': scores,
       'totalScore': totalScore,
       'grade': grade.label,
@@ -276,6 +304,7 @@ class ProjectEvaluation {
       comment: (json['comment'] as String?)?.trim() ?? '',
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? now,
       updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? now,
+      kvantum: Kvantum.fromId(json['kvantum'] as String?),
     );
   }
 
